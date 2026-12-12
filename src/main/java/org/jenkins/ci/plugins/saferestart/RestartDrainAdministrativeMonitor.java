@@ -25,6 +25,7 @@
 package org.jenkins.ci.plugins.saferestart;
 
 import hudson.Extension;
+import hudson.Util;
 import hudson.model.AdministrativeMonitor;
 import jenkins.model.Jenkins;
 import org.kohsuke.stapler.HttpResponse;
@@ -48,11 +49,29 @@ public class RestartDrainAdministrativeMonitor extends AdministrativeMonitor {
         return Messages.RestartDrainAdministrativeMonitor_displayName();
     }
 
+    public RestartDrain getDrain() {
+        return RestartDrain.get();
+    }
+
     /**
      * @return number of builds that still hold the restart
      */
     public int getRunningCount() {
         return RestartDrain.get().getRunningBuilds().size();
+    }
+
+    /**
+     * @return human-readable time remaining before the active drain timeout expires
+     */
+    public String getRemainingTimeSpan() {
+        return Util.getTimeSpanString(RestartDrain.get().getRemainingMillis());
+    }
+
+    /**
+     * @return true when the active drain falls back to core safe restart upon timeout
+     */
+    public boolean isTimeoutFallbackToSafeRestart() {
+        return RestartDrain.get().getTimeoutAction() == DrainTimeoutAction.SAFE_RESTART;
     }
 
     /**

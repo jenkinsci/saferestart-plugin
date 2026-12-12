@@ -199,4 +199,60 @@ class RestartDrainActionTest {
         Page cancel = wc.getPage(new WebRequest(new URL(j.getURL(), Constants.DRAIN_URL + "/cancel"), HttpMethod.GET));
         assertThat(cancel.getWebResponse().getStatusCode(), is(405));
     }
+
+    @Test
+    void startSupportsPerDrainTimeoutOverridesAndValidatesInputs(JenkinsRule j) throws Exception {
+        installFakeRestarter();
+        RestartDrainAction action = ExtensionList.lookupSingleton(RestartDrainAction.class);
+        action.setCanRestart(() -> true);
+        SafeRestartConfiguration cfg = SafeRestartConfiguration.get();
+        cfg.setDrainTimeoutMinutes(30);
+        cfg.setDrainTimeoutAction(DrainTimeoutAction.CANCEL);
+        BlockingBuilder blocker = new BlockingBuilder();
+        FreeStyleBuild blockerBuild = startBlocker(j.createFreeStyleProject("blocker"), blocker);
+        try {
+            JenkinsRule.WebClient wc = j.createWebClient();
+            wc.setThrowExceptionOnFailingStatusCode(false);
+
+            // Invalid timeoutMinutes rejected with 400
+            WebRequest badNum = new WebRequest(new URL(j.getURL(), Constants.DRAIN_URL + "/start"), HttpMethod.POST);
+            wc.addCrumb(badNum);
+            List<NameValuePair> badNumParams = new ArrayList<>(badNum.getRequestParameters());
+            badNumParams.add(new NameValuePair("timeoutMinutes", "-5"));
+            badNum.setRequestParameters(badNumParams);
+            assertThat(wc.getPage(badNum).getWebResponse().getStatusCode(), is(400));
+            assertFalse(RestartDrain.get().isActive());
+
+            // Invalid timeoutAction rejected with 400
+            WebRequest badAct = new WebRequest(new URL(j.getURL(), Constants.DRAIN_URL + "/start"), HttpMethod.POST);
+            wc.addCrumb(badAct);
+            List<NameValuePair> badActParams = new ArrayList<>(badAct.getRequestParameters());
+            badActParams.add(new NameValuePair("timeoutMinutes", "10"));
+            badActParams.add(new NameValuePair("timeoutAction", "FORCE_KILL"));
+            badAct.setRequestParameters(badActParams);
+            assertThat(wc.getPage(badAct).getWebResponse().getStatusCode(), is(400));
+            assertFalse(RestartDrain.get().isActive());
+
+            // Explicit per-start override takes precedence over global defaults
+            WebRequest overrideReq =
+                    new WebRequest(new URL(j.getURL(), Constants.DRAIN_URL + "/start"), HttpMethod.POST);
+            wc.addCrumb(overrideReq);
+            List<NameValuePair> overrideParams = new ArrayList<>(overrideReq.getRequestParameters());
+            overrideParams.add(new NameValuePair("message", "upgrade"));
+            overrideParams.add(new NameValuePair("timeoutMinutes", "20"));
+            overrideParams.add(new NameValuePair("timeoutAction", "SAFE_RESTART"));
+            overrideReq.setRequestParameters(overrideParams);
+            assertThat(wc.getPage(overrideReq).getWebResponse().getStatusCode(), is(200));
+            assertTrue(RestartDrain.get().isActive());
+            assertEquals(20, RestartDrain.get().getTimeoutMinutes());
+            assertEquals(DrainTimeoutAction.SAFE_RESTART, RestartDrain.get().getTimeoutAction());
+        } finally {
+            cfg.setDrainTimeoutMinutes(0);
+            cfg.setDrainTimeoutAction(DrainTimeoutAction.CANCEL);
+            action.setCanRestart(JenkinsUtils::canRestart);
+            RestartDrain.get().cancel();
+            blocker.release(blockerBuild.getNumber());
+            j.assertBuildStatusSuccess(j.waitForCompletion(blockerBuild));
+        }
+    }
 }

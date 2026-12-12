@@ -5,6 +5,16 @@
       <f:submit value="${%Cancel}"/>
     </form>
     ${%stillRunning(it.runningCount)}
+    <j:if test="${it.drain.hasTimeout()}">
+      <j:choose>
+        <j:when test="${it.timeoutFallbackToSafeRestart}">
+          ${%timeoutSafeRestart(it.remainingTimeSpan)}
+        </j:when>
+        <j:otherwise>
+          ${%timeoutCancel(it.remainingTimeSpan)}
+        </j:otherwise>
+      </j:choose>
+    </j:if>
     <a href="${rootURL}/safeRestartDrain">${%Details}</a>
   </div>
 </j:jelly>

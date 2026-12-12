@@ -9,6 +9,18 @@
         </j:when>
         <j:when test="${it.drain.active}">
           <p>${%startedBy(it.drain.startedBy, it.sinceAgo)}</p>
+          <j:if test="${it.drain.hasTimeout()}">
+            <p>
+              <j:choose>
+                <j:when test="${it.timeoutFallbackToSafeRestart}">
+                  ${%timeoutSafeRestart(it.remainingTimeSpan)}
+                </j:when>
+                <j:otherwise>
+                  ${%timeoutCancel(it.remainingTimeSpan)}
+                </j:otherwise>
+              </j:choose>
+            </p>
+          </j:if>
           <j:if test="${it.drain.message != null}">
             <p>${%Restart message}: ${it.drain.message}</p>
           </j:if>
@@ -41,6 +53,25 @@
           <form method="post" action="start" name="start">
             <f:entry title="${%Restart message}" description="${%Shown in the shutdown banner once the restart begins. Optional.}">
               <f:textbox name="message"/>
+            </f:entry>
+            <f:entry title="${%Timeout (minutes)}" description="${%Maximum time to wait for running builds before applying the timeout action. Set to 0 for no timeout.}">
+              <f:number name="timeoutMinutes" min="0" value="${it.defaultTimeoutMinutes}"/>
+            </f:entry>
+            <f:entry title="${%When timeout is reached}" description="${%Only used when Timeout is greater than 0.}">
+              <div class="jenkins-select">
+                <select name="timeoutAction" class="jenkins-select__input">
+                  <j:forEach var="actionOption" items="${it.timeoutActions}">
+                    <j:choose>
+                      <j:when test="${actionOption == it.defaultTimeoutAction}">
+                        <option value="${actionOption.name()}" selected="selected">${actionOption.displayName}</option>
+                      </j:when>
+                      <j:otherwise>
+                        <option value="${actionOption.name()}">${actionOption.displayName}</option>
+                      </j:otherwise>
+                    </j:choose>
+                  </j:forEach>
+                </select>
+              </div>
             </f:entry>
             <f:bottomButtonBar>
               <f:submit clazz="jenkins-!-destructive-color" value="${%Start}"/>

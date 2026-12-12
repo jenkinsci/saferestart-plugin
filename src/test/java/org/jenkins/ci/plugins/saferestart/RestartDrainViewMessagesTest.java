@@ -70,6 +70,26 @@ class RestartDrainViewMessagesTest {
                 containsString("Jenkins will restart once running builds finish. Still running: 1."));
     }
 
+    @Test
+    void monitorShowsTimeoutCountdownWhenConfigured(JenkinsRule j) throws Exception {
+        installFakeRestarter();
+        BlockingBuilder blocker = new BlockingBuilder();
+        FreeStyleBuild blockerBuild = startBlocker(j.createFreeStyleProject("blocker"), blocker);
+        try {
+            RestartDrain.get().start(null, 15, DrainTimeoutAction.SAFE_RESTART);
+            String body = j.createWebClient().goTo("manage").getWebResponse().getContentAsString();
+            assertThat(
+                    "the monitor shows filled-in timeout message",
+                    body,
+                    matchesPattern(
+                            "(?s).*Will fall back to core safe restart in [^<{}]+ if builds are still running\\..*"));
+        } finally {
+            RestartDrain.get().cancel();
+            blocker.release(blockerBuild.getNumber());
+            j.assertBuildStatusSuccess(j.waitForCompletion(blockerBuild));
+        }
+    }
+
     /**
      * @return the response body of {@code path}, requested while one build holds the drain
      */
