@@ -1,0 +1,7 @@
+<div>
+  Determines what happens if a configured drain timeout expires while builds are still running:
+  <ul>
+    <li><strong>Cancel pending restart and resume queued builds</strong> (default): Deactivates the drain and lets held-back builds run without restarting Jenkins.</li>
+    <li><strong>Fall back to core safe restart</strong>: Hands off to Jenkins core's <code>safeRestart</code> (enters quiet-down and pauses durable Pipelines at their next safe point).</li>
+  </ul>
+</div>

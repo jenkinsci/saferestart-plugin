@@ -25,9 +25,11 @@ package org.jenkins.ci.plugins.saferestart;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import hudson.util.FormValidation;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -53,6 +55,41 @@ class SafeRestartConfigurationTest {
         SafeRestartConfiguration.get().setWaitForRunningBuilds(false);
         j.configRoundtrip();
         assertFalse(SafeRestartConfiguration.get().isWaitForRunningBuilds());
+    }
+
+    @Test
+    void timeoutDefaultsAndSurvivesConfigRoundtrip(JenkinsRule j) throws Exception {
+        SafeRestartConfiguration cfg = SafeRestartConfiguration.get();
+        assertEquals(
+                0, cfg.getDrainTimeoutMinutes(), "timeout must be disabled by default for backwards compatibility");
+        assertEquals(DrainTimeoutAction.CANCEL, cfg.getDrainTimeoutAction());
+
+        cfg.setDrainTimeoutMinutes(45);
+        cfg.setDrainTimeoutAction(DrainTimeoutAction.SAFE_RESTART);
+        j.configRoundtrip();
+        assertEquals(45, cfg.getDrainTimeoutMinutes());
+        assertEquals(DrainTimeoutAction.SAFE_RESTART, cfg.getDrainTimeoutAction());
+
+        cfg.setDrainTimeoutMinutes(-10);
+        assertEquals(0, cfg.getDrainTimeoutMinutes(), "negative timeout must clamp to 0");
+        cfg.setDrainTimeoutMinutes(SafeRestartConfiguration.MAX_DRAIN_TIMEOUT_MINUTES + 100);
+        assertEquals(SafeRestartConfiguration.MAX_DRAIN_TIMEOUT_MINUTES, cfg.getDrainTimeoutMinutes());
+        cfg.setDrainTimeoutAction(null);
+        assertEquals(DrainTimeoutAction.CANCEL, cfg.getDrainTimeoutAction());
+    }
+
+    @Test
+    void timeoutFormValidationChecksBounds(JenkinsRule j) {
+        SafeRestartConfiguration cfg = SafeRestartConfiguration.get();
+        assertEquals(FormValidation.Kind.OK, cfg.doCheckDrainTimeoutMinutes("").kind);
+        assertEquals(FormValidation.Kind.OK, cfg.doCheckDrainTimeoutMinutes("0").kind);
+        assertEquals(FormValidation.Kind.OK, cfg.doCheckDrainTimeoutMinutes("60").kind);
+        assertEquals(FormValidation.Kind.ERROR, cfg.doCheckDrainTimeoutMinutes("-1").kind);
+        assertEquals(FormValidation.Kind.ERROR, cfg.doCheckDrainTimeoutMinutes("abc").kind);
+        assertEquals(
+                FormValidation.Kind.ERROR,
+                cfg.doCheckDrainTimeoutMinutes(String.valueOf(SafeRestartConfiguration.MAX_DRAIN_TIMEOUT_MINUTES + 1))
+                        .kind);
     }
 
     @Test

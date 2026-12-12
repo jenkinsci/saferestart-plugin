@@ -17,7 +17,26 @@ If nothing is running when you start it, Jenkins restarts right away.
 
 The page lists the builds that still hold the restart and lets you cancel.
 Administrators also see the pending restart in the notification bell and on the Manage Jenkins page.
-A build that never finishes, for example one waiting on an `input` step, holds the restart until you cancel.
+A build that never finishes, for example one waiting on an `input` step, holds the restart until you cancel — or until an optional **drain timeout** expires.
+
+### Optional drain timeout
+
+To prevent a hung or long-running build from keeping Jenkins draining indefinitely, you can configure a default timeout (in minutes) and expiration action under *Manage Jenkins » System » Safe Restart*, or override them on the **Restart After Builds Finish** page before starting a drain:
+
+- **Default drain timeout (minutes)**: `0` (default) disables the timeout and preserves existing behavior.
+- **Action when drain timeout is reached**:
+  - **Cancel pending restart and resume queued builds** (`CANCEL`, default): Deactivates the drain and lets held-back builds run without restarting Jenkins.
+  - **Fall back to core safe restart** (`SAFE_RESTART`): Hands off to Jenkins core `safeRestart` (enters quiet-down and pauses durable Pipelines at their next safe point).
+
+These settings are also configurable via Configuration as Code (JCasC):
+
+```yaml
+unclassified:
+  safeRestart:
+    waitForRunningBuilds: true
+    drainTimeoutMinutes: 60
+    drainTimeoutAction: CANCEL # or SAFE_RESTART
+```
 
 To make the existing **Restart Safely** links behave this way, enable **Let running Pipelines finish all their stages before restarting, instead of pausing and resuming them** under *Manage Jenkins » System » Safe Restart*.
 The CLI `safe-restart` command, the REST endpoint and other plugins are not affected by this option.

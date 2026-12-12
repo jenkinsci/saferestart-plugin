@@ -24,12 +24,18 @@
 
 package org.jenkins.ci.plugins.saferestart;
 
+import edu.umd.cs.findbugs.annotations.CheckForNull;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
 import hudson.ExtensionList;
+import hudson.Util;
+import hudson.util.FormValidation;
 import jenkins.model.GlobalConfiguration;
+import jenkins.model.Jenkins;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundSetter;
+import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
 
 /**
  * Global settings of the plugin, shown under Manage Jenkins, System.
@@ -38,7 +44,14 @@ import org.kohsuke.stapler.DataBoundSetter;
 @Symbol("safeRestart")
 public final class SafeRestartConfiguration extends GlobalConfiguration {
 
+    /**
+     * Upper bound on configured drain timeout (1 year in minutes) to prevent arithmetic overflow.
+     */
+    public static final int MAX_DRAIN_TIMEOUT_MINUTES = 525_600;
+
     private boolean waitForRunningBuilds;
+    private int drainTimeoutMinutes;
+    private DrainTimeoutAction drainTimeoutAction = DrainTimeoutAction.CANCEL;
 
     public SafeRestartConfiguration() {
         load();
@@ -60,6 +73,62 @@ public final class SafeRestartConfiguration extends GlobalConfiguration {
     public void setWaitForRunningBuilds(boolean waitForRunningBuilds) {
         this.waitForRunningBuilds = waitForRunningBuilds;
         save();
+    }
+
+    /**
+     * @return maximum number of minutes to wait for running builds during a drain before taking
+     *     {@link #getDrainTimeoutAction()}, or {@code 0} for no timeout
+     */
+    public int getDrainTimeoutMinutes() {
+        return clampTimeoutMinutes(drainTimeoutMinutes);
+    }
+
+    @DataBoundSetter
+    public void setDrainTimeoutMinutes(int drainTimeoutMinutes) {
+        this.drainTimeoutMinutes = clampTimeoutMinutes(drainTimeoutMinutes);
+        save();
+    }
+
+    /**
+     * @return action taken when a drain timeout expires while builds are still running; never null
+     */
+    @NonNull
+    public DrainTimeoutAction getDrainTimeoutAction() {
+        return drainTimeoutAction != null ? drainTimeoutAction : DrainTimeoutAction.CANCEL;
+    }
+
+    @DataBoundSetter
+    public void setDrainTimeoutAction(@CheckForNull DrainTimeoutAction drainTimeoutAction) {
+        this.drainTimeoutAction = drainTimeoutAction != null ? drainTimeoutAction : DrainTimeoutAction.CANCEL;
+        save();
+    }
+
+    @POST
+    public FormValidation doCheckDrainTimeoutMinutes(@QueryParameter String value) {
+        if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            return FormValidation.ok();
+        }
+        String trimmed = Util.fixEmptyAndTrim(value);
+        if (trimmed == null) {
+            return FormValidation.ok();
+        }
+        try {
+            int minutes = Integer.parseInt(trimmed);
+            if (minutes < 0 || minutes > MAX_DRAIN_TIMEOUT_MINUTES) {
+                return FormValidation.error(
+                        Messages.SafeRestartConfiguration_invalidTimeout(MAX_DRAIN_TIMEOUT_MINUTES));
+            }
+            return FormValidation.ok();
+        } catch (NumberFormatException e) {
+            return FormValidation.error(Messages.SafeRestartConfiguration_invalidTimeout(MAX_DRAIN_TIMEOUT_MINUTES));
+        }
+    }
+
+    static int clampTimeoutMinutes(int minutes) {
+        if (minutes <= 0) {
+            return 0;
+        }
+        return Math.min(minutes, MAX_DRAIN_TIMEOUT_MINUTES);
     }
 
     @NonNull

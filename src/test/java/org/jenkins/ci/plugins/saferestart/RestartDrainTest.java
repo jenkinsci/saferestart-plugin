@@ -38,7 +38,12 @@ import hudson.model.CauseAction;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.queue.QueueTaskFuture;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.jenkins.ci.plugins.saferestart.RestartDrainTestSupport.BlockingBuilder;
 import org.jenkins.ci.plugins.saferestart.RestartDrainTestSupport.FakeRestarter;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
@@ -228,5 +233,150 @@ class RestartDrainTest {
         assertNull(drain.getMessage());
         assertNull(drain.getStartedBy());
         assertEquals(0, drain.getSince());
+        assertEquals(0, drain.getTimeoutMinutes());
+        assertEquals(0, drain.getDeadline());
+        assertNull(drain.getTimeoutAction());
+        assertFalse(drain.hasTimeout());
+    }
+
+    @Test
+    void timeoutCancelReleasesQueuedBuildsWithoutRestarting(JenkinsRule j) throws Exception {
+        FakeRestarter restarter = installFakeRestarter();
+        AtomicLong now = new AtomicLong(1_700_000_000_000L);
+        RestartDrain drain = RestartDrain.get();
+        drain.setClock(mutableClock(now));
+        BlockingBuilder blocker = new BlockingBuilder();
+        FreeStyleBuild blockerBuild = startBlocker(j.createFreeStyleProject("blocker"), blocker);
+        try {
+            drain.start("planned maintenance", 10, DrainTimeoutAction.CANCEL);
+            assertTrue(drain.isActive());
+            assertTrue(drain.hasTimeout());
+            assertEquals(10, drain.getTimeoutMinutes());
+            assertEquals(DrainTimeoutAction.CANCEL, drain.getTimeoutAction());
+            assertEquals(TimeUnit.MINUTES.toMillis(10), drain.getRemainingMillis());
+
+            FreeStyleProject held = j.createFreeStyleProject("held");
+            QueueTaskFuture<FreeStyleBuild> heldFuture = held.scheduleBuild2(0);
+            waitUntilHeldByDrain(j, held);
+
+            // Just before deadline: drain stays active and build stays held.
+            now.addAndGet(TimeUnit.MINUTES.toMillis(10) - 1);
+            drain.checkAndRestart();
+            assertTrue(drain.isActive());
+            assertEquals(1L, drain.getRemainingMillis());
+            assertEquals(0, restarter.calls.get());
+
+            // At deadline: drain cancels cleanly and queued build runs without restarting Jenkins.
+            now.addAndGet(1);
+            drain.checkAndRestart();
+            assertFalse(drain.isActive());
+            assertFalse(drain.hasTimeout());
+            assertEquals(0, drain.getDeadline());
+            assertEquals(0, restarter.calls.get(), "CANCEL timeout must not trigger a restart");
+            j.assertBuildStatusSuccess(heldFuture);
+        } finally {
+            drain.setClock(Clock.systemUTC());
+            drain.cancel();
+            blocker.release(blockerBuild.getNumber());
+            j.assertBuildStatusSuccess(j.waitForCompletion(blockerBuild));
+        }
+    }
+
+    @Test
+    void timeoutSafeRestartFallsBackToCoreSafeRestart(JenkinsRule j) throws Exception {
+        FakeRestarter restarter = installFakeRestarter();
+        AtomicLong now = new AtomicLong(1_700_000_000_000L);
+        RestartDrain drain = RestartDrain.get();
+        drain.setClock(mutableClock(now));
+        BlockingBuilder blocker = new BlockingBuilder();
+        FreeStyleBuild blockerBuild = startBlocker(j.createFreeStyleProject("blocker"), blocker);
+        try {
+            drain.start("fallback banner", 5, DrainTimeoutAction.SAFE_RESTART);
+            assertTrue(drain.isActive());
+            assertEquals(DrainTimeoutAction.SAFE_RESTART, drain.getTimeoutAction());
+
+            now.addAndGet(TimeUnit.MINUTES.toMillis(5));
+            drain.checkAndRestart();
+            assertTrue(restarter.awaitCall(), "SAFE_RESTART timeout must trigger core safe restart");
+            assertEquals(1, restarter.calls.get());
+            assertEquals("fallback banner", restarter.message.get());
+            assertFalse(drain.isActive());
+            assertFalse(drain.hasTimeout());
+
+            // Subsequent checks must not trigger a duplicate restart.
+            drain.checkAndRestart();
+            assertEquals(1, restarter.calls.get());
+        } finally {
+            drain.setClock(Clock.systemUTC());
+            drain.cancel();
+            blocker.release(blockerBuild.getNumber());
+            j.assertBuildStatusSuccess(j.waitForCompletion(blockerBuild));
+        }
+    }
+
+    @Test
+    void singleArgStartHonorsGlobalTimeoutDefaultsAndZeroMeansNoTimeout(JenkinsRule j) throws Exception {
+        FakeRestarter restarter = installFakeRestarter();
+        AtomicLong now = new AtomicLong(1_700_000_000_000L);
+        RestartDrain drain = RestartDrain.get();
+        drain.setClock(mutableClock(now));
+        SafeRestartConfiguration cfg = SafeRestartConfiguration.get();
+        BlockingBuilder blocker = new BlockingBuilder();
+        FreeStyleBuild blockerBuild = startBlocker(j.createFreeStyleProject("blocker"), blocker);
+        try {
+            // Default 0 timeout waits indefinitely even after many hours.
+            cfg.setDrainTimeoutMinutes(0);
+            drain.start("no timeout");
+            assertFalse(drain.hasTimeout());
+            now.addAndGet(TimeUnit.HOURS.toMillis(48));
+            drain.checkAndRestart();
+            assertTrue(drain.isActive());
+            assertEquals(0, restarter.calls.get());
+            drain.cancel();
+
+            // Configured global default is picked up automatically by 1-arg start(message).
+            cfg.setDrainTimeoutMinutes(15);
+            cfg.setDrainTimeoutAction(DrainTimeoutAction.SAFE_RESTART);
+            drain.start("global default");
+            assertTrue(drain.hasTimeout());
+            assertEquals(15, drain.getTimeoutMinutes());
+            assertEquals(DrainTimeoutAction.SAFE_RESTART, drain.getTimeoutAction());
+
+            now.addAndGet(TimeUnit.MINUTES.toMillis(15));
+            drain.checkAndRestart();
+            assertTrue(restarter.awaitCall());
+            assertEquals("global default", restarter.message.get());
+        } finally {
+            cfg.setDrainTimeoutMinutes(0);
+            cfg.setDrainTimeoutAction(DrainTimeoutAction.CANCEL);
+            drain.setClock(Clock.systemUTC());
+            drain.cancel();
+            blocker.release(blockerBuild.getNumber());
+            j.assertBuildStatusSuccess(j.waitForCompletion(blockerBuild));
+        }
+    }
+
+    private static Clock mutableClock(AtomicLong millis) {
+        return new Clock() {
+            @Override
+            public ZoneOffset getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return Instant.ofEpochMilli(millis.get());
+            }
+
+            @Override
+            public long millis() {
+                return millis.get();
+            }
+        };
     }
 }
