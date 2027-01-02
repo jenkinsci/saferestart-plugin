@@ -61,14 +61,7 @@
               <div class="jenkins-select">
                 <select name="timeoutAction" class="jenkins-select__input">
                   <j:forEach var="actionOption" items="${it.timeoutActions}">
-                    <j:choose>
-                      <j:when test="${actionOption == it.defaultTimeoutAction}">
-                        <option value="${actionOption.name()}" selected="selected">${actionOption.displayName}</option>
-                      </j:when>
-                      <j:otherwise>
-                        <option value="${actionOption.name()}">${actionOption.displayName}</option>
-                      </j:otherwise>
-                    </j:choose>
+                    <f:option value="${actionOption.name()}" selected="${actionOption == it.defaultTimeoutAction}">${actionOption.displayName}</f:option>
                   </j:forEach>
                 </select>
               </div>
